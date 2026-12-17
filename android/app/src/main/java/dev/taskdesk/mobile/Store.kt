@@ -870,15 +870,15 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /** A reply from the box. It answers the open question card (`askId`), as on the web. `files`: attachments, saved
-     *  first and named in the message. `voice`: a recording (WAV), sent as a voice message. `failed` gets the text back. */
-    fun reply(text: String, askId: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, failed: (String) -> Unit = {}) {
+     *  first and named in the message. `voice`: a recording (WAV), sent as a voice message. `failed` returns the draft and files. */
+    fun reply(text: String, askId: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, failed: (String, List<Uri>) -> Unit = { _, _ -> }) {
         val p = pairing.value ?: return
         val id = openTask.value ?: return
         val serverId = currentServer.value
         if (text.isBlank() && files.isEmpty() && voice == null) return
         // A voice message goes through the outbox: kept until Dreamshift has it, also while offline or across a restart.
         if (voice != null && files.isEmpty()) { VoiceOutbox.send(ctx, id, voice, text, askId); return }
-        if (offline.value) { failed(text); return }
+        if (offline.value) { failed(text, files); return }
         sending.value = true
         viewModelScope.launch {
             try {
@@ -892,10 +892,11 @@ class Store(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNow()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 if (e !is ApiException) ErrorLog.add("Reply failed", e)
                 if (currentServer.value == serverId) {
                     error.value = e.message
-                    failed(text)
+                    failed(text, files)
                 } else if (serverId != null) {
                     // The old composer's callback writes live preferences, which now belong to another server.
                     runCatching { ServerFiles.restoreReply(ctx, serverId, id, text) }

@@ -194,7 +194,7 @@ class TaskActions(
 
 /** The reply box's side: send (text, files, a voice message) and dictation. */
 class ReplyActions(
-    val send: (text: String, askId: String?, files: List<android.net.Uri>, voice: ByteArray?, failed: (String) -> Unit) -> Unit,
+    val send: (text: String, askId: String?, files: List<android.net.Uri>, voice: ByteArray?, failed: (String, List<android.net.Uri>) -> Unit) -> Unit,
     val dictate: (ByteArray, (String) -> Unit) -> Unit,
 )
 
@@ -599,7 +599,7 @@ fun ChatScreen(
     }
     val handleNoticeAction: (dev.taskdesk.mobile.gen.Action) -> Unit = { a ->
         when (a.key) {
-            dev.taskdesk.mobile.gen.ActionKey.RETRY -> if (!a.arg.isNullOrEmpty()) reply.send(a.arg, null, emptyList(), null) {}
+            dev.taskdesk.mobile.gen.ActionKey.RETRY -> if (!a.arg.isNullOrEmpty()) reply.send(a.arg, null, emptyList(), null) { _, _ -> }
             dev.taskdesk.mobile.gen.ActionKey.SWITCH_ACCOUNT -> onAccounts?.invoke(false)
             dev.taskdesk.mobile.gen.ActionKey.SIGN_IN -> onAccounts?.invoke(true)
             dev.taskdesk.mobile.gen.ActionKey.MOVE -> {
@@ -768,17 +768,22 @@ fun ChatScreen(
                             if (localCmd != null) { pick(localCmd); return@send }
                         }
                         val text = Quotes.withQuote(draft.trim(), quote)
-                        reply.send(text, dock.ask?.id, files, null) { back ->
+                        val sentFiles = files
+                        // A send can fail immediately when offline. Clear before the callback can restore the draft.
+                        draft = ""
+                        files = emptyList()
+                        setQuote(null)
+                        reply.send(text, dock.ask?.id, sentFiles, null) { back, backFiles ->
+                            files = backFiles + files.filter { it !in backFiles }
                             val (q, rest) = Quotes.split(back)
                             if (q != null && quoteWho == null) setQuote(q)
                             val b = if (q != null) rest.trim() else back
                             draft = Drafts.merge(b, draft)
                             if (taskId != null) Drafts.restore(ctx, taskId, b)
                         }
-                        draft = ""; files = emptyList(); setQuote(null)
                     },
                     onVoice = { wav ->
-                        reply.send(Quotes.withQuote("", quote).trim(), dock.ask?.id, emptyList(), wav) {}
+                        reply.send(Quotes.withQuote("", quote).trim(), dock.ask?.id, emptyList(), wav) { _, _ -> }
                         setQuote(null)
                     },
                     onDictate = { wav ->
